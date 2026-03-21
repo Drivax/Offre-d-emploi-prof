@@ -11,6 +11,25 @@ import pytest
 from scraper.base import JobOffer
 from scraper.public_sector import PlaceEmploiPublicScraper
 from scraper.private_sector import IndeedScraper, HelloWorkScraper
+from scraper.estimates import (
+    get_region_from_location,
+    get_living_cost,
+    format_living_cost,
+    format_salary_estimate,
+    SALARY_ESTIMATES_30_YEARS,
+    LIVING_COST_BY_REGION,
+)
+from scraper.filters import (
+    detect_level,
+    detect_subject,
+    filter_by_department,
+    filter_by_region,
+    filter_by_level,
+    filter_by_subject,
+    sort_by_location,
+    sort_by_region,
+    group_by_region,
+)
 from email_sender import _build_text_body, _build_html_body
 
 
@@ -289,3 +308,251 @@ class TestSendEmail:
             args = mock_smtp.sendmail.call_args[0]
             assert args[0] == "sender@example.com"
             assert args[1] == "recipient@example.com"
+
+
+# ---------------------------------------------------------------------------
+# Estimates – region detection, living cost, salary
+# ---------------------------------------------------------------------------
+
+class TestGetRegionFromLocation:
+    def test_dept_code_in_parens(self):
+        assert get_region_from_location("Paris (75)") == "Île-de-France"
+
+    def test_dept_code_two_digits_padded(self):
+        assert get_region_from_location("Lyon (69)") == "Auvergne-Rhône-Alpes"
+
+    def test_dom_dept_code(self):
+        assert get_region_from_location("Pointe-à-Pitre (971)") == "Guadeloupe"
+
+    def test_corse_2a_code(self):
+        assert get_region_from_location("Ajaccio (2A)") == "Corse"
+
+    def test_corse_2b_code(self):
+        assert get_region_from_location("Bastia (2B)") == "Corse"
+
+    def test_city_name_match(self):
+        assert get_region_from_location("Marseille") == "Provence-Alpes-Côte d'Azur"
+
+    def test_city_name_case_insensitive(self):
+        assert get_region_from_location("TOULOUSE") == "Occitanie"
+
+    def test_unknown_location_returns_none(self):
+        assert get_region_from_location("Nowhere Special") is None
+
+    def test_empty_string_returns_none(self):
+        assert get_region_from_location("") is None
+
+
+class TestGetLivingCost:
+    def test_known_location_returns_dict(self):
+        cost = get_living_cost("Paris (75)")
+        assert cost is not None
+        assert "monthly_cost" in cost
+        assert "avg_rent_1br" in cost
+        assert cost["monthly_cost"] > 0
+        assert cost["avg_rent_1br"] > 0
+
+    def test_unknown_location_returns_none(self):
+        assert get_living_cost("Ville Inconnue") is None
+
+    def test_all_regions_have_valid_data(self):
+        for region, data in LIVING_COST_BY_REGION.items():
+            assert data["monthly_cost"] > 0, f"monthly_cost missing for {region}"
+            assert data["avg_rent_1br"] > 0, f"avg_rent_1br missing for {region}"
+            assert data["description"], f"description missing for {region}"
+
+
+class TestFormatLivingCost:
+    def test_known_location_contains_amounts(self):
+        text = format_living_cost("Paris (75)")
+        assert "€" in text
+        assert "Île-de-France" in text
+
+    def test_unknown_location_fallback_message(self):
+        text = format_living_cost("Nowhere")
+        assert "non disponibles" in text
+
+
+class TestFormatSalaryEstimate:
+    def test_returns_string_with_profiles(self):
+        text = format_salary_estimate()
+        assert "Certifié" in text
+        assert "Agrégé" in text
+        assert "€" in text
+
+    def test_salary_data_is_consistent(self):
+        for profile, data in SALARY_ESTIMATES_30_YEARS.items():
+            assert data["min_net"] <= data["typical_net"] <= data["max_net"], (
+                f"Inconsistent salary range for {profile}"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Filters – detect_level, detect_subject, filter_*, sort_*, group_*
+# ---------------------------------------------------------------------------
+
+class TestDetectLevel:
+    def test_detects_college(self):
+        offer = make_offer(title="Professeur de Maths en collège")
+        assert detect_level(offer) == "collège"
+
+    def test_detects_lycee(self):
+        offer = make_offer(title="Enseignant lycée – Mathématiques")
+        assert detect_level(offer) == "lycée"
+
+    def test_detects_lycee_professionnel(self):
+        offer = make_offer(title="PLP Mathématiques lycée professionnel")
+        assert detect_level(offer) == "lycée professionnel"
+
+    def test_returns_none_when_no_level(self):
+        offer = make_offer(title="Cours particuliers de maths", description="")
+        assert detect_level(offer) is None
+
+    def test_detects_level_from_description(self):
+        offer = make_offer(
+            title="Professeur de Maths",
+            description="Poste en terminale et première.",
+        )
+        assert detect_level(offer) == "lycée"
+
+
+class TestDetectSubject:
+    def test_detects_maths(self):
+        offer = make_offer(title="Professeur de Mathématiques")
+        assert detect_subject(offer) == "mathématiques"
+
+    def test_detects_physique_chimie(self):
+        offer = make_offer(title="Enseignant Physique-Chimie", description="")
+        assert detect_subject(offer) == "physique-chimie"
+
+    def test_detects_svt(self):
+        offer = make_offer(title="Prof SVT en collège", description="")
+        assert detect_subject(offer) == "sciences de la vie et de la terre"
+
+    def test_detects_informatique(self):
+        offer = make_offer(title="Professeur NSI / Informatique", description="")
+        assert detect_subject(offer) == "informatique"
+
+    def test_returns_none_when_unknown(self):
+        offer = make_offer(title="Poste administratif", description="")
+        assert detect_subject(offer) is None
+
+
+class TestFilterFunctions:
+    def _offers(self):
+        return [
+            make_offer(title="Prof Maths lycée",    location="Paris (75)",   source="Place de l'emploi public"),
+            make_offer(title="Prof Physique lycée", location="Lyon (69)",    source="Indeed France"),
+            make_offer(title="Prof Maths collège",  location="Marseille (13)", source="HelloWork"),
+        ]
+
+    def test_filter_by_department_code(self):
+        offers = self._offers()
+        result = filter_by_department(offers, "75")
+        assert len(result) == 1
+        assert "Paris" in result[0].location
+
+    def test_filter_by_department_name(self):
+        offers = self._offers()
+        result = filter_by_department(offers, "Lyon")
+        assert len(result) == 1
+        assert "Lyon" in result[0].location
+
+    def test_filter_by_region(self):
+        offers = self._offers()
+        result = filter_by_region(offers, "Île-de-France")
+        assert len(result) == 1
+        assert "Paris" in result[0].location
+
+    def test_filter_by_level_lycee(self):
+        offers = self._offers()
+        result = filter_by_level(offers, "lycée")
+        assert all("lycée" in o.title.lower() for o in result)
+
+    def test_filter_by_level_college(self):
+        offers = self._offers()
+        result = filter_by_level(offers, "collège")
+        assert len(result) == 1
+        assert "collège" in result[0].title.lower()
+
+    def test_filter_by_subject_maths(self):
+        offers = [
+            make_offer(title="Prof Maths lycée",     location="Paris (75)",    description="Cours de mathématiques.", source="Place de l'emploi public"),
+            make_offer(title="Prof Physique lycée",  location="Lyon (69)",     description="Cours de physique.",      source="Indeed France"),
+            make_offer(title="Prof Maths collège",   location="Marseille (13)", description="Cours de mathématiques.", source="HelloWork"),
+        ]
+        result = filter_by_subject(offers, "math")
+        assert len(result) == 2
+        assert all("math" in o.title.lower() for o in result)
+
+    def test_filter_returns_empty_when_no_match(self):
+        offers = self._offers()
+        result = filter_by_department(offers, "999")
+        assert result == []
+
+
+class TestSortAndGroup:
+    def _offers(self):
+        return [
+            make_offer(title="A", location="Paris (75)"),
+            make_offer(title="B", location="Lyon (69)"),
+            make_offer(title="C", location="Marseille (13)"),
+        ]
+
+    def test_sort_by_location(self):
+        offers = self._offers()
+        sorted_offers = sort_by_location(offers)
+        locations = [o.location for o in sorted_offers]
+        assert locations == sorted(locations, key=str.lower)
+
+    def test_sort_by_region(self):
+        offers = self._offers()
+        sorted_offers = sort_by_region(offers)
+        # Should not raise and should return same count
+        assert len(sorted_offers) == len(offers)
+
+    def test_group_by_region(self):
+        offers = self._offers()
+        groups = group_by_region(offers)
+        assert "Île-de-France" in groups
+        assert "Auvergne-Rhône-Alpes" in groups
+        assert "Provence-Alpes-Côte d'Azur" in groups
+        # Each offer appears exactly once
+        total = sum(len(v) for v in groups.values())
+        assert total == len(offers)
+
+
+# ---------------------------------------------------------------------------
+# Email sender – updated bodies include level/subject/living cost/salary
+# ---------------------------------------------------------------------------
+
+class TestUpdatedEmailBodies:
+    def test_text_body_includes_salary_estimate(self):
+        offers = [make_offer(source="Place de l'emploi public")]
+        body = _build_text_body(offers)
+        assert "30 ans" in body
+        assert "Certifié" in body
+
+    def test_text_body_includes_living_cost_for_known_location(self):
+        offers = [make_offer(location="Paris (75)", source="Place de l'emploi public")]
+        body = _build_text_body(offers)
+        assert "Île-de-France" in body
+        assert "€" in body
+
+    def test_html_body_includes_salary_table(self):
+        offers = [make_offer()]
+        body = _build_html_body(offers)
+        assert "30 ans" in body
+        assert "Certifié" in body
+        assert "<table" in body
+
+    def test_html_body_includes_level_and_subject_columns(self):
+        offers = [make_offer()]
+        body = _build_html_body(offers)
+        assert "Niveau" in body
+        assert "Matière" in body
+
+    def test_html_body_includes_living_cost_for_known_location(self):
+        offers = [make_offer(location="Paris (75)")]
+        body = _build_html_body(offers)
+        assert "Île-de-France" in body
