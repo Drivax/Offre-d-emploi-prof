@@ -9,6 +9,14 @@ from email.mime.text import MIMEText
 from typing import List
 
 from scraper.base import JobOffer
+from scraper.filters import detect_level, detect_subject
+from scraper.estimates import (
+    format_salary_estimate,
+    format_living_cost,
+    get_region_from_location,
+    get_living_cost,
+    SALARY_ESTIMATES_30_YEARS,
+)
 from config import EMAIL_PASSWORD, EMAIL_RECIPIENT, EMAIL_SENDER, SMTP_HOST, SMTP_PORT
 
 logger = logging.getLogger(__name__)
@@ -20,7 +28,7 @@ def _build_text_body(offers: List[JobOffer]) -> str:
         return "Aucune offre d'emploi trouvée pour professeur de mathématiques."
 
     lines = [
-        "Offres d'emploi – Professeur de Mathématiques",
+        "Offres d'emploi – Professeur",
         "=" * 50,
         f"Nombre d'offres trouvées : {len(offers)}",
         "",
@@ -38,6 +46,14 @@ def _build_text_body(offers: List[JobOffer]) -> str:
         for i, offer in enumerate(public, 1):
             lines.append(f"[{i}] {offer.title}")
             lines.append(str(offer))
+            level = detect_level(offer)
+            subject = detect_subject(offer)
+            if level:
+                lines.append(f"  Niveau     : {level}")
+            if subject:
+                lines.append(f"  Matière    : {subject}")
+            if get_region_from_location(offer.location):
+                lines.append(f"  {format_living_cost(offer.location)}")
             lines.append("")
 
     if private:
@@ -49,7 +65,21 @@ def _build_text_body(offers: List[JobOffer]) -> str:
         for i, offer in enumerate(private, 1):
             lines.append(f"[{i}] {offer.title}")
             lines.append(str(offer))
+            level = detect_level(offer)
+            subject = detect_subject(offer)
+            if level:
+                lines.append(f"  Niveau     : {level}")
+            if subject:
+                lines.append(f"  Matière    : {subject}")
+            if get_region_from_location(offer.location):
+                lines.append(f"  {format_living_cost(offer.location)}")
             lines.append("")
+
+    lines += [
+        "",
+        "=" * 50,
+        format_salary_estimate(),
+    ]
 
     return "\n".join(lines)
 
@@ -69,6 +99,23 @@ def _build_html_body(offers: List[JobOffer]) -> str:
                 f'<a href="{offer.url}">{offer.url}</a>' if offer.url else "N/A"
             )
             desc = offer.description[:300] + "…" if len(offer.description) > 300 else offer.description
+            level = detect_level(offer) or "–"
+            subject = detect_subject(offer) or "–"
+
+            # Living cost cells
+            cost = get_living_cost(offer.location)
+            region = get_region_from_location(offer.location)
+            if cost and region:
+                total = cost["monthly_cost"] + cost["avg_rent_1br"]
+                living_html = (
+                    f"<strong>{region}</strong><br>"
+                    f"Dépenses courantes : ~{cost['monthly_cost']} €/mois<br>"
+                    f"Loyer studio/F1 : ~{cost['avg_rent_1br']} €/mois<br>"
+                    f"<em>Total estimé : ~{total} €/mois</em>"
+                )
+            else:
+                living_html = "Données non disponibles"
+
             rows.append(
                 f"""
                 <tr>
@@ -77,14 +124,20 @@ def _build_html_body(offers: List[JobOffer]) -> str:
                   </td>
                   <td style="padding:8px;border:1px solid #ddd">{offer.employer}</td>
                   <td style="padding:8px;border:1px solid #ddd">{offer.location}</td>
+                  <td style="padding:8px;border:1px solid #ddd">{level}</td>
+                  <td style="padding:8px;border:1px solid #ddd">{subject}</td>
                   <td style="padding:8px;border:1px solid #ddd">{offer.contract_type}</td>
                   <td style="padding:8px;border:1px solid #ddd">{offer.source}</td>
                   <td style="padding:8px;border:1px solid #ddd">{url_html}</td>
                 </tr>
                 <tr>
-                  <td colspan="6" style="padding:8px;border:1px solid #ddd;
+                  <td colspan="5" style="padding:8px;border:1px solid #ddd;
                       font-size:0.9em;color:#555">
                     {desc}
+                  </td>
+                  <td colspan="3" style="padding:8px;border:1px solid #ddd;
+                      font-size:0.9em;color:#2c7a4b">
+                    🏠 {living_html}
                   </td>
                 </tr>"""
             )
@@ -102,6 +155,8 @@ def _build_html_body(offers: List[JobOffer]) -> str:
               <th style="padding:8px;border:1px solid #ddd">Intitulé</th>
               <th style="padding:8px;border:1px solid #ddd">Employeur</th>
               <th style="padding:8px;border:1px solid #ddd">Lieu</th>
+              <th style="padding:8px;border:1px solid #ddd">Niveau</th>
+              <th style="padding:8px;border:1px solid #ddd">Matière</th>
               <th style="padding:8px;border:1px solid #ddd">Contrat</th>
               <th style="padding:8px;border:1px solid #ddd">Source</th>
               <th style="padding:8px;border:1px solid #ddd">Lien</th>
@@ -113,16 +168,51 @@ def _build_html_body(offers: List[JobOffer]) -> str:
         </table>
         <br>"""
 
+    # Salary estimate section
+    salary_rows = ""
+    for profile, data in SALARY_ESTIMATES_30_YEARS.items():
+        salary_rows += f"""
+        <tr>
+          <td style="padding:8px;border:1px solid #ddd;font-weight:bold">{profile}</td>
+          <td style="padding:8px;border:1px solid #ddd">{data['grade']}</td>
+          <td style="padding:8px;border:1px solid #ddd">{data['typical_net']} €/mois</td>
+          <td style="padding:8px;border:1px solid #ddd">
+            {data['min_net']} – {data['max_net']} €/mois
+          </td>
+        </tr>"""
+
+    salary_section = f"""
+    <h2 style="color:#2c3e50">
+      Estimation salariale – 30 ans d'expérience (Éducation Nationale, 2024)
+    </h2>
+    <table style="border-collapse:collapse;width:100%;font-family:Arial,sans-serif;
+                  font-size:0.95em">
+      <thead>
+        <tr style="background:#2c7a4b;color:#fff">
+          <th style="padding:8px;border:1px solid #ddd">Profil</th>
+          <th style="padding:8px;border:1px solid #ddd">Grade</th>
+          <th style="padding:8px;border:1px solid #ddd">Salaire typique</th>
+          <th style="padding:8px;border:1px solid #ddd">Fourchette</th>
+        </tr>
+      </thead>
+      <tbody>{salary_rows}</tbody>
+    </table>
+    <p style="font-size:0.85em;color:#666">
+      Sources : grilles indiciaires MEN 2024, simulateur fonction publique.
+    </p>
+    <br>"""
+
     html = f"""<!DOCTYPE html>
 <html lang="fr">
 <head><meta charset="utf-8"></head>
 <body style="font-family:Arial,sans-serif;color:#333">
   <h1 style="color:#1a252f">
-    Offres d'emploi – Professeur de Mathématiques
+    Offres d'emploi – Professeur
   </h1>
   <p>Nombre total d'offres : <strong>{len(offers)}</strong></p>
   {section("Secteur Public", public)}
   {section("Secteur Privé", private)}
+  {salary_section}
   <hr>
   <p style="font-size:0.8em;color:#999">
     Généré automatiquement par le scraper d'offres d'emploi.
