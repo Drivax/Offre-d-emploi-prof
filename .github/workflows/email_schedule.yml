@@ -1,0 +1,90 @@
+# Scheduled email scraper
+#
+# Automatically scrapes teaching job offers and sends an email digest only
+# when new offers are found.
+#
+# Schedule (UTC):
+#   • Weekly  – every Monday at 07:00  (active by default)
+#   • Daily   – every day   at 07:00  (uncomment to enable)
+#
+# Required GitHub Secrets (Settings → Secrets → Actions):
+#   EMAIL_SENDER      sender Gmail address
+#   EMAIL_PASSWORD    Gmail App Password
+#   EMAIL_RECIPIENT   recipient address
+#
+# Optional GitHub Secrets (leave empty to use defaults):
+#   SMTP_HOST         defaults to smtp.gmail.com
+#   SMTP_PORT         defaults to 587
+
+name: Scheduled Email Scraper
+
+on:
+  schedule:
+    # Weekly: every Monday at 07:00 UTC
+    - cron: "0 7 * * 1"
+    # Daily:  every day   at 07:00 UTC  (uncomment the line below to enable)
+    # - cron: "0 7 * * *"
+
+  workflow_dispatch:
+    inputs:
+      frequency:
+        description: "Fréquence (indicatif uniquement – ne modifie pas le planning)"
+        required: false
+        default: "weekly"
+        type: choice
+        options:
+          - daily
+          - weekly
+      only_new:
+        description: "Envoyer uniquement si nouvelles offres (--only-new)"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+jobs:
+  scrape-and-email:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: pip install --quiet -r requirements.txt
+
+      # Restore the seen-offers fingerprint cache so we can detect new offers
+      # across workflow runs without committing the file to the repository.
+      - name: Restore seen-offers cache
+        uses: actions/cache@v4
+        with:
+          path: seen_offers.json
+          # The key changes every run so a new entry is always saved; the
+          # restore-keys prefix picks up the most recent previous entry.
+          key: seen-offers-${{ github.run_id }}
+          restore-keys: |
+            seen-offers-
+
+      - name: Scrape offers and send email
+        env:
+          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_RECIPIENT: ${{ secrets.EMAIL_RECIPIENT }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+        run: |
+          # Use --only-new by default; skip it only when the manual input says "false"
+          ONLY_NEW_FLAG="--only-new"
+          if [ "${{ github.event.inputs.only_new }}" = "false" ]; then
+            ONLY_NEW_FLAG=""
+          fi
+          python main.py --send-email $ONLY_NEW_FLAG
