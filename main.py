@@ -39,6 +39,9 @@ Usage
   # Show salary estimates for 30 years of experience
   python main.py --show-salary-estimate
 
+  # Send email only when new offers exist (avoids duplicate emails)
+  python main.py --send-email --only-new
+
   # Combine flags
   python main.py --sector all --sort-by region --filter-level lycée --send-email
 """
@@ -141,6 +144,15 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         dest="show_salary_estimate",
         help="Afficher une estimation de salaire pour 30 ans d'expérience.",
+    )
+    parser.add_argument(
+        "--only-new",
+        action="store_true",
+        dest="only_new",
+        help=(
+            "N'envoyer l'e-mail que si de nouvelles offres ont été trouvées "
+            "depuis la dernière exécution (compare avec seen_offers.json)."
+        ),
     )
     return parser.parse_args()
 
@@ -278,8 +290,21 @@ def main() -> None:
     if args.send_email:
         from email_sender import send_email
 
+        email_offers = offers
+
+        if args.only_new:
+            from seen_offers import filter_new_offers
+
+            email_offers = filter_new_offers(offers)
+            if not email_offers:
+                logger.info(
+                    "Aucune nouvelle offre depuis la dernière exécution – "
+                    "e-mail non envoyé."
+                )
+                return
+
         try:
-            send_email(offers)
+            send_email(email_offers)
         except ValueError as exc:
             logger.error("Configuration e-mail manquante : %s", exc)
             sys.exit(1)

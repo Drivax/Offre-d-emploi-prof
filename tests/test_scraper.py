@@ -556,3 +556,82 @@ class TestUpdatedEmailBodies:
         offers = [make_offer(location="Paris (75)")]
         body = _build_html_body(offers)
         assert "Île-de-France" in body
+
+
+# ---------------------------------------------------------------------------
+# seen_offers – fingerprinting and deduplication
+# ---------------------------------------------------------------------------
+
+import json
+import os
+import tempfile
+
+import seen_offers as so
+
+
+class TestSeenOffers:
+    """Tests for the seen_offers deduplication module."""
+
+    def test_fingerprint_uses_url_when_present(self):
+        offer = make_offer(url="https://example.com/job/42")
+        assert so._fingerprint(offer) == "https://example.com/job/42"
+
+    def test_fingerprint_falls_back_to_composite_key(self):
+        offer = make_offer(url="")
+        fp = so._fingerprint(offer)
+        assert offer.title in fp
+        assert offer.employer in fp
+        assert offer.location in fp
+
+    def test_load_seen_fingerprints_empty_when_no_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(so, "SEEN_OFFERS_FILE", str(tmp_path / "seen.json"))
+        result = so.load_seen_fingerprints()
+        assert result == set()
+
+    def test_save_and_reload_fingerprints(self, tmp_path, monkeypatch):
+        path = str(tmp_path / "seen.json")
+        monkeypatch.setattr(so, "SEEN_OFFERS_FILE", path)
+        fps = {"https://a.com", "https://b.com"}
+        so.save_seen_fingerprints(fps)
+        loaded = so.load_seen_fingerprints()
+        assert loaded == fps
+
+    def test_load_returns_empty_set_on_corrupt_file(self, tmp_path, monkeypatch):
+        path = str(tmp_path / "seen.json")
+        monkeypatch.setattr(so, "SEEN_OFFERS_FILE", path)
+        with open(path, "w") as fh:
+            fh.write("not valid json{{")
+        result = so.load_seen_fingerprints()
+        assert result == set()
+
+    def test_filter_new_offers_returns_all_when_no_history(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(so, "SEEN_OFFERS_FILE", str(tmp_path / "seen.json"))
+        offers = [make_offer(url=f"https://example.com/{i}") for i in range(3)]
+        new = so.filter_new_offers(offers)
+        assert new == offers
+
+    def test_filter_new_offers_returns_empty_on_second_run(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(so, "SEEN_OFFERS_FILE", str(tmp_path / "seen.json"))
+        offers = [make_offer(url="https://example.com/1")]
+        so.filter_new_offers(offers)      # first run – marks as seen
+        new = so.filter_new_offers(offers)  # second run – nothing new
+        assert new == []
+
+    def test_filter_new_offers_detects_only_genuinely_new(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(so, "SEEN_OFFERS_FILE", str(tmp_path / "seen.json"))
+        old_offer = make_offer(url="https://example.com/old")
+        new_offer = make_offer(url="https://example.com/new")
+        so.filter_new_offers([old_offer])          # mark old_offer as seen
+        new = so.filter_new_offers([old_offer, new_offer])
+        assert new == [new_offer]
+
+    def test_filter_new_offers_updates_seen_file(self, tmp_path, monkeypatch):
+        path = str(tmp_path / "seen.json")
+        monkeypatch.setattr(so, "SEEN_OFFERS_FILE", path)
+        offers = [make_offer(url="https://example.com/1")]
+        so.filter_new_offers(offers)
+        assert os.path.exists(path)
+        with open(path) as fh:
+            data = json.load(fh)
+        assert "https://example.com/1" in data
+

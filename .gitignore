@@ -1,6 +1,9 @@
 # Environment & secrets
 .env
 
+# Seen-offers fingerprint cache (used by --only-new; managed by CI cache)
+seen_offers.json
+
 # Python
 __pycache__/
 *.py[cod]
