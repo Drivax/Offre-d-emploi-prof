@@ -4,13 +4,12 @@
 # when new offers are found.
 #
 # Schedule (UTC):
-#   • Weekly  – every Monday at 07:00  (active by default)
-#   • Daily   – every day   at 07:00  (uncomment to enable)
+#   • Daily – every day at 07:00 UTC (≈ 08:00 heure de Paris, CET)
 #
 # Required GitHub Secrets (Settings → Secrets → Actions):
 #   EMAIL_SENDER      sender Gmail address
 #   EMAIL_PASSWORD    Gmail App Password
-#   EMAIL_RECIPIENT   recipient address
+#   EMAIL_RECIPIENT   recipient address  (e.g. mhlalance@sfr.fr)
 #
 # Optional GitHub Secrets (leave empty to use defaults):
 #   SMTP_HOST         defaults to smtp.gmail.com
@@ -20,21 +19,11 @@ name: Scheduled Email Scraper
 
 on:
   schedule:
-    # Weekly: every Monday at 07:00 UTC
-    - cron: "0 7 * * 1"
-    # Daily:  every day   at 07:00 UTC  (uncomment the line below to enable)
-    # - cron: "0 7 * * *"
+    # Daily: every day at 07:00 UTC (≈ 08:00 heure de Paris, CET)
+    - cron: "0 7 * * *"
 
   workflow_dispatch:
     inputs:
-      frequency:
-        description: "Fréquence (indicatif uniquement – ne modifie pas le planning)"
-        required: false
-        default: "weekly"
-        type: choice
-        options:
-          - daily
-          - weekly
       only_new:
         description: "Envoyer uniquement si nouvelles offres (--only-new)"
         required: false
