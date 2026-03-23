@@ -12,7 +12,7 @@ Outil de **web scraping** pour récupérer automatiquement les offres d'emploi d
 | Scraping secteur **privé** | [Indeed France](https://fr.indeed.com), [APEC](https://www.apec.fr), [HelloWork](https://www.hellowork.com), [Jobijoba](https://www.jobijoba.com) |
 | **Envoi par e-mail** | Corps HTML + texte brut, tableau récapitulatif par secteur |
 | **Nouvelles offres uniquement** | `--only-new` n'envoie l'e-mail que si des offres inédites ont été trouvées |
-| **Planification automatique** | GitHub Actions (gratuit) : hebdomadaire ou quotidien, configurable via cron |
+| **Planification automatique** | GitHub Actions (gratuit) : envoi quotidien à 07:00 UTC (≈ 08:00 heure de Paris) |
 | **CLI** | Options `--sector`, `--send-email`, `--only-new`, `--sort-by`, etc. |
 
 ---
@@ -133,30 +133,22 @@ Dans **Settings → Secrets and variables → Actions**, ajoutez les secrets sui
 |---|---|
 | `EMAIL_SENDER` | Adresse e-mail expéditrice |
 | `EMAIL_PASSWORD` | Mot de passe d'application Gmail |
-| `EMAIL_RECIPIENT` | Adresse e-mail destinataire |
+| `EMAIL_RECIPIENT` | Adresse e-mail destinataire (ex. `mhlalance@sfr.fr`) – valeur à définir dans les secrets GitHub |
 | `SMTP_HOST` | *(optionnel)* Serveur SMTP, défaut : `smtp.gmail.com` |
 | `SMTP_PORT` | *(optionnel)* Port SMTP, défaut : `587` |
 
-### 2 – Choisir la fréquence
+### 2 – Fréquence
 
-Ouvrez `.github/workflows/email_schedule.yml` et ajustez la section `schedule` :
+Le workflow tourne **chaque jour à 07:00 UTC** (≈ **08:00 heure de Paris**, CET).
 
 ```yaml
 on:
   schedule:
-    # Hebdomadaire : chaque lundi à 07:00 UTC  (actif par défaut)
-    - cron: "0 7 * * 1"
-    # Quotidien   : chaque jour   à 07:00 UTC  (décommentez pour activer)
-    # - cron: "0 7 * * *"
+    # Quotidien : chaque jour à 07:00 UTC (≈ 08:00 heure de Paris, CET)
+    - cron: "0 7 * * *"
 ```
 
-| Fréquence | Cron | Description |
-|---|---|---|
-| Hebdomadaire | `0 7 * * 1` | Lundi à 07:00 UTC |
-| Quotidien | `0 7 * * *` | Chaque jour à 07:00 UTC |
-| Personnalisé | `0 8 * * 2` | Mardi à 08:00 UTC, par exemple |
-
-> Utilisez [crontab.guru](https://crontab.guru/) pour générer vos expressions cron.
+> Utilisez [crontab.guru](https://crontab.guru/) pour générer vos expressions cron si vous souhaitez personnaliser l'horaire.
 
 ### 3 – Déclenchement manuel
 
